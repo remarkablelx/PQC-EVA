@@ -1,51 +1,15 @@
-import type { AlgorithmModule, AlgoStep, Actor } from '../types'
+import { loadDemoRow } from '../../utils/algoDataLoader'
+import { normalizeSteps, extractData } from '../demoData'
+import type { AlgorithmModule, Actor } from '../types'
 import { generateData } from '../utils'
 import HQCMatrix from './HQCMatrix.vue'
 import HQCFormula from '../../components/Formula.vue'
 import hqcData from './data.json'
-const normalizeSteps = (steps: any[]): AlgoStep[] => {
-  return steps.map((step) => ({
-    ...step,
 
-    algorithm_detail: step.algorithm_detail || undefined,
-    security_note: step.security_note || undefined,
-  }))
-}
-
-const conceptsArray = Object.values(hqcData.concepts).map((concept: any) => ({
+const conceptsArray = Object.values(hqcData.concepts).map((concept) => ({
   name: concept.name,
   description: concept.explanation,
 }))
-
-const extractData = (source: any, prefix: string, rows: number, cols?: number) => {
-  const res: number[] = []
-  if (cols !== undefined) {
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const key = `${prefix}[${r}][${c}]`
-        if (source[key]) res.push(...source[key])
-      }
-    }
-  } else {
-    for (let i = 0; i < rows; i++) {
-      const key = `${prefix}[${i}]`
-      if (source[key]) res.push(...source[key])
-    }
-  }
-  return res.length > 0 ? res : null
-}
-
-let cachedHqcData: { kp: any; enc: any; dec: any } | null = null
-
-async function getHqcData() {
-  if (!cachedHqcData) {
-    const url = `${import.meta.env.BASE_URL}data/ui_hqc_output.json`
-    const realDump = await fetch(url).then(r => r.json())
-    const raw = realDump[0] || { keypair: {}, encapsulation: {}, decapsulation: {} }
-    cachedHqcData = { kp: raw.keypair, enc: raw.encapsulation, dec: raw.decapsulation }
-  }
-  return cachedHqcData
-}
 
 const PARAM_N1 = 46
 const PARAM_N2 = 384
@@ -64,7 +28,7 @@ export const hqcModule: AlgorithmModule = {
   ],
   getConcepts: () => conceptsArray,
   async initActors(seed: number): Promise<Actor> {
-    const { kp } = await getHqcData()
+    const { kp } = await loadDemoRow('ui_hqc_output.json')
     const aliceData = {
       seed: generateData(1, 1, 'uniform', seed),
       x: generateData(PARAM_N1, 1, 'noise', seed),

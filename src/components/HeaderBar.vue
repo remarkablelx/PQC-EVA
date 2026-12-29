@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
 import { useAlgoStore } from '../stores/algorithmStore'
 import { useRouter } from 'vue-router'
 import RecommendationWizard from './RecommendationWizard.vue'
@@ -12,10 +12,6 @@ const showWizard = ref(false)
 const isLoading = computed(() => store.isLoading)
 
 const loadError = computed(() => store.loadError)
-
-const handleAlgoChange = () => {
-  store.reset()
-}
 
 const goToComparison = () => {
   router.push('/comparison')
@@ -31,7 +27,6 @@ const goToLiveDemo = () => {
 
 const handleRecommend = (algoName: string) => {
   store.currentAlgo = algoName
-  handleAlgoChange()
   router.push('/')
 }
 
@@ -58,7 +53,7 @@ const handleRecommend = (algoName: string) => {
       <div class="flex items-center gap-2">
         <span class="text-slate-400 text-sm">算法:</span>
         <div class="relative">
-          <select v-model="store.currentAlgo" @change="handleAlgoChange"
+          <select v-model="store.currentAlgo"
             class="bg-slate-800 border border-slate-600 rounded px-3 py-1 text-sm focus:outline-none focus:border-blue-500 text-white font-mono pr-8 appearance-none cursor-pointer"
             :disabled="isLoading">
             <optgroup v-for="(category, idx) in algoCategories" :key="idx" :label="category.name">

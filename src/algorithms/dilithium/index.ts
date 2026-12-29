@@ -1,50 +1,15 @@
-import type { AlgorithmModule, AlgoStep, Actor } from '../types'
+import { loadDemoRow } from '../../utils/algoDataLoader'
+import { normalizeSteps, extractData } from '../demoData'
+import type { AlgorithmModule, Actor } from '../types'
 import { generateData } from '../utils'
 import DilithiumMatrix from './DilithiumMatrix.vue'
 import DilithiumFormula from '../../components/Formula.vue'
 import dilithiumData from './data.json'
-const normalizeSteps = (steps: any[]): AlgoStep[] => {
-  return steps.map((step) => ({
-    ...step,
-    algorithm_detail: step.algorithm_detail || undefined,
-    security_note: step.security_note || undefined,
-  }))
-}
 
-const conceptsArray = Object.values(dilithiumData.concepts).map((concept: any) => ({
+const conceptsArray = Object.values(dilithiumData.concepts).map((concept) => ({
   name: concept.name,
   description: concept.explanation,
 }))
-
-const extractData = (source: any, prefix: string, rows: number, cols?: number) => {
-  const res: number[] = []
-  if (cols !== undefined) {
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const key = `${prefix}[${r}][${c}]`
-        if (source[key]) res.push(...source[key])
-      }
-    }
-  } else {
-    for (let i = 0; i < rows; i++) {
-      const key = `${prefix}[${i}]`
-      if (source[key]) res.push(...source[key])
-    }
-  }
-  return res.length > 0 ? res : null
-}
-
-let cachedDilithiumData: { kp: any; sg: any; op: any } | null = null
-
-async function getDilithiumData() {
-  if (!cachedDilithiumData) {
-    const url = `${import.meta.env.BASE_URL}data/ui_dilithium_output.json`
-    const realDump = await fetch(url).then(r => r.json())
-    const raw = realDump[0] || { keypair: {}, sign: {}, open: {} }
-    cachedDilithiumData = { kp: raw.keypair, sg: raw.sign, op: raw.open }
-  }
-  return cachedDilithiumData
-}
 
 const K = 4
 const L = 4
@@ -63,7 +28,7 @@ export const dilithiumModule: AlgorithmModule = {
   ],
   getConcepts: () => conceptsArray,
   async initActors(seed: number): Promise<Actor> {
-    const { kp, sg, op } = await getDilithiumData()
+    const { kp, sg, op } = await loadDemoRow('ui_dilithium_output.json')
     const aliceData = {
       rho: generateData(1, 1, 'uniform', seed),
       A: extractData(kp, 'A', K, L),
@@ -76,7 +41,7 @@ export const dilithiumModule: AlgorithmModule = {
       w: extractData(sg, 'w', K),
       w1: extractData(sg, 'w1', K),
       w0: generateData(4, 1, 'uniform', seed),
-      c: (sg as any)['sign_c'] || [],
+      c: sg['sign_c'] || [],
       z: extractData(sg, 'z', L),
       h: generateData(4, 1, 'uniform', seed),
       m: generateData(8, 1, 'msg', seed),
@@ -90,8 +55,8 @@ export const dilithiumModule: AlgorithmModule = {
       t: extractData(kp, 't', K),
       t1: extractData(kp, 't1', K),
       z: extractData(sg, 'z', L),
-      c: (sg as any)['sign_c'] || [],
-      c_prime: (op as any)['open_c'] || [],
+      c: sg['sign_c'] || [],
+      c_prime: op['open_c'] || [],
       w1_prime: extractData(op, 'w1', K),
       m: generateData(8, 1, 'msg', seed),
       h: aliceData.h,

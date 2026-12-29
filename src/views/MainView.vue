@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import HeaderBar from '../components/HeaderBar.vue'
 import D3MatrixViz from '../components/D3MatrixViz.vue'
 import StepController from '../components/StepController.vue'
@@ -7,6 +8,7 @@ import QuizModal from '../components/QuizModal.vue'
 import { useAlgoStore } from '../stores/algorithmStore'
 
 const store = useAlgoStore()
+watch(() => store.currentAlgo, () => store.ensureDemo(), { immediate: true })
 </script>
 
 <template>

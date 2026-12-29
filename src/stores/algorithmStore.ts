@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
-import { ref, computed, watch, shallowRef } from 'vue'
+import { ref, computed, watch, shallowRef, type Component } from 'vue'
 import { AlgorithmRegistry, type AlgoId } from '../algorithms'
-import type { QuizData, Actor } from '../algorithms/types'
+import type { QuizData, Actor, AlgoStep } from '../algorithms/types'
 import GenericFormula from '../components/Formula.vue'
 
 export const useAlgoStore = defineStore('algo', () => {
@@ -40,31 +40,56 @@ export const useAlgoStore = defineStore('algo', () => {
   })
 
   const actors = ref<Actor>({} as Actor)
-  const steps = ref<any[]>([])
-  const MatrixComponent = shallowRef<any>(null)
-  const FormulaComponent = shallowRef<any>(GenericFormula)
+  const steps = ref<AlgoStep[]>([])
+  const MatrixComponent = shallowRef<Component | null>(null)
+  const FormulaComponent = shallowRef<Component>(GenericFormula)
 
+  let loadedId: AlgoId | undefined
+  let requestId = 0
   const loadAlgorithm = async () => {
+    const id = ++requestId
+    const name = currentAlgoId.value
     isLoading.value = true
     loadError.value = null
     try {
-      const loader = AlgorithmRegistry[currentAlgoId.value]
+      const loader = AlgorithmRegistry[name]
       if (!loader) throw new Error(`Algorithm ${currentAlgoId.value} not found`)
       const module = await loader()
+      if (id !== requestId) return
+      const nextActors = await module.initActors(Date.now())
+      if (id !== requestId) return
+      loadedId = name
       MatrixComponent.value = module.matrixComponent
       FormulaComponent.value = module.formulaComponent || GenericFormula
       steps.value = module.getSteps()
-      actors.value = await module.initActors(Date.now())
+      actors.value = nextActors
       currentStepIndex.value = 0
-    } catch (e: any) {
+    } catch (e) {
+      if (id !== requestId) return
       console.error('Failed to load algorithm:', e)
-      loadError.value = e.message
+      loadError.value = e instanceof Error ? e.message : String(e)
     } finally {
-      isLoading.value = false
+      if (id === requestId) isLoading.value = false
     }
   }
 
-  watch(currentAlgoId, loadAlgorithm, { immediate: true })
+  // The header is shared by routes that never render matrix actors.
+  const ensureDemo = () => {
+    if (!isLoading.value && (loadedId !== currentAlgoId.value || loadError.value)) {
+      return loadAlgorithm()
+    }
+  }
+  watch(currentAlgoId, () => {
+    requestId++
+    isLoading.value = false
+    loadError.value = null
+    loadedId = undefined
+    MatrixComponent.value = null
+    steps.value = []
+    currentStepIndex.value = 0
+    stopAutoPlay()
+  }, { flush: 'sync' })
+
   const currentStep = computed(() => steps.value[currentStepIndex.value])
   const nextStep = () => {
     if (currentStepIndex.value < steps.value.length - 1) currentStepIndex.value++
@@ -107,7 +132,6 @@ export const useAlgoStore = defineStore('algo', () => {
     isAutoPlaying.value = false
   }
 
-  watch(currentAlgoId, stopAutoPlay)
   const cleanup = () => {
     stopAutoPlay()
   }
@@ -224,6 +248,7 @@ export const useAlgoStore = defineStore('algo', () => {
     nextStep,
     prevStep,
     reset,
+    ensureDemo,
     showQuizModal,
     quizLoading,
     quizQuestions,

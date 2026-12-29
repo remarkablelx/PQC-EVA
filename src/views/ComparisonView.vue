@@ -12,6 +12,8 @@ import {
 import type { EChartsOption, ECharts } from 'echarts'
 import type { AlgoStat, AlgoVersion } from '../data/algoStats'
 import { radarDimensions } from '../data/algoStats'
+import { fetchJsonCached } from '../utils/algoDataLoader'
+import { comparisonStats, type ComparisonSummary } from '../utils/comparisonStats'
 import HeaderBar from '../components/HeaderBar.vue'
 
 use([
@@ -69,263 +71,11 @@ const formatTime = (timeUs: number): string => {
   }
 }
 
-const formatValue = (value: number, type: 'size' | 'time'): string => {
-  if (type === 'size') {
-    return formatSize(value)
-  } else {
-    return formatTime(value)
-  }
-}
-
-interface RawVersionData {
-  version: string
-  keypair: {
-    pk_size: string | number
-    sk_size: string | number
-    sig_size?: string | number
-    keypair_time_us: number
-  }
-  encapsulation?: {
-    enc_ct_size: string | number
-    enc_time_us: number
-    enc_ss_size?: string | number
-  }
-  decapsulation?: {
-    dec_time_us: number
-  }
-  signature?: {
-    sig_time_us: number
-    verify_time_us?: number
-  }
-}
-
-const calculateStats = (algoData: any[], maxValues: any): AlgoVersion[] => {
-  return algoData.map(versionData => {
-    const parseSize = (size: string | number): number => {
-      if (typeof size === 'number') return size
-      return parseInt(size.replace(/B/g, '')) || 0
-    }
-
-    const logNormalize = (value: number, maxValue: number): number => {
-      if (maxValue <= 0) return 0.5
-      const logValue = Math.log1p(value)
-      const logMax = Math.log1p(maxValue)
-      const normalized = 1 - (logValue / logMax)
-      return Math.max(0.01, Math.min(0.99, normalized))
-    }
-
-    const parseTime = (time: any, unit: string = 'us'): number => {
-      if (typeof time !== 'number') return 0
-
-      switch (unit) {
-        case 'sec':
-          return time * 1e6
-        case 'ms':
-          return time * 1e3
-        case 'cycles':
-          return time * 1e-3
-        default:
-          return time
-      }
-    }
-
-    const rawPublicKeySize = parseSize(versionData.keypair.pk_size)
-    const rawSecretKeySize = parseSize(versionData.keypair.sk_size)
-
-    const rawProductSize = versionData.encapsulation?.enc_ct_size ?
-      parseSize(versionData.encapsulation.enc_ct_size) :
-      parseSize(versionData.keypair.sig_size || versionData.signature?.sig_size || 0)
-
-    let rawKeyGenTime = 0
-    if (versionData.keypair.keypair_time_us !== undefined) {
-      rawKeyGenTime = parseTime(versionData.keypair.keypair_time_us, 'us')
-    } else if (versionData.keypair.keygen_time_sec !== undefined) {
-      rawKeyGenTime = parseTime(versionData.keypair.keygen_time_sec, 'sec')
-    } else if (versionData.keypair.keypair_cycles !== undefined) {
-      rawKeyGenTime = parseTime(versionData.keypair.keypair_cycles, 'cycles')
-    }
-
-    let rawSignEncapTime = 0
-    if (versionData.encapsulation?.enc_time_us !== undefined) {
-      rawSignEncapTime = parseTime(versionData.encapsulation.enc_time_us, 'us')
-    } else if (versionData.signature?.sig_time_us !== undefined) {
-      rawSignEncapTime = parseTime(versionData.signature.sig_time_us, 'us')
-    } else if (versionData.signature?.sign_time_us !== undefined) {
-      rawSignEncapTime = parseTime(versionData.signature.sign_time_us, 'us')
-    } else if (versionData.sign?.sign_time_us !== undefined) {
-      rawSignEncapTime = parseTime(versionData.sign.sign_time_us, 'us')
-    } else if (versionData.sign?.sign_time_sec !== undefined) {
-      rawSignEncapTime = parseTime(versionData.sign.sign_time_sec, 'sec')
-    } else if (versionData.sign?.sign_cycles !== undefined) {
-      rawSignEncapTime = parseTime(versionData.sign.sign_cycles, 'cycles')
-    }
-
-    let rawVerifyDecapTime = 0
-    if (versionData.decapsulation?.dec_time_us !== undefined) {
-      rawVerifyDecapTime = parseTime(versionData.decapsulation.dec_time_us, 'us')
-    } else if (versionData.signature?.verify_time_us !== undefined) {
-      rawVerifyDecapTime = parseTime(versionData.signature.verify_time_us, 'us')
-    } else if (versionData.open?.open_time_us !== undefined) {
-      rawVerifyDecapTime = parseTime(versionData.open.open_time_us, 'us')
-    } else if (versionData.open?.open_time_sec !== undefined) {
-      rawVerifyDecapTime = parseTime(versionData.open.open_time_sec, 'sec')
-    } else if (versionData.open?.verify_cycles !== undefined) {
-      rawVerifyDecapTime = parseTime(versionData.open.verify_cycles, 'cycles')
-    }
-
-    const publicKeySize = logNormalize(rawPublicKeySize, maxValues.publicKeySize)
-    const secretKeySize = logNormalize(rawSecretKeySize, maxValues.secretKeySize)
-    const productSize = logNormalize(rawProductSize, maxValues.productSize)
-    const keyGenSpeed = logNormalize(rawKeyGenTime, maxValues.keyGenTime)
-    const signEncapSpeed = logNormalize(rawSignEncapTime, maxValues.signEncapTime)
-    const verifyDecapSpeed = logNormalize(rawVerifyDecapTime, maxValues.verifyDecapTime)
-
-    return {
-      version: versionData.version,
-      stats: {
-        publicKeySize,
-        secretKeySize,
-        productSize,
-        signEncapSpeed,
-        verifyDecapSpeed,
-        keyGenSpeed
-      },
-      rawData: {
-        publicKeySize: rawPublicKeySize,
-        secretKeySize: rawSecretKeySize,
-        productSize: rawProductSize,
-        keyGenTime: rawKeyGenTime / 1000,
-        signEncapTime: rawSignEncapTime / 1000,
-        verifyDecapTime: rawVerifyDecapTime / 1000
-      }
-    }
-  })
-}
-
 const loadRealData = async () => {
-    const algoNames = ['kyber', 'hqc', 'dilithium', 'mayo', 'sphincs', 'uov', 'xmss', 'falcon', 'ntru']
-    const loadedAlgos: AlgoStat[] = []
-    const allRawData: any[] = []
-
-  const parseSize = (size: string | number): number => {
-    if (typeof size === 'number') return size
-    return parseInt(size.replace(/B/g, '')) || 0
-  }
-
-  for (const algoName of algoNames) {
-    try {
-      const response = await fetch(`${import.meta.env.BASE_URL}data/ui_${algoName}_output.json`)
-      const data = await response.json()
-
-      allRawData.push(...data)
-
-      const type = algoName === 'kyber' || algoName === 'hqc' || algoName === 'ntru' ? 'encryption' : 'signature'
-
-      loadedAlgos.push({
-        name: algoName,
-        fullName: algoName.charAt(0).toUpperCase() + algoName.slice(1),
-        type: type as 'encryption' | 'signature',
-        defaultVersion: data[1]?.version || data[0]?.version || '',
-        versions: []
-      })
-    } catch (error) {
-      console.error(`Failed to load data for ${algoName}:`, error)
-    }
-  }
-
-  const parseTime = (time: any, unit: string = 'us'): number => {
-    if (typeof time !== 'number') return 0
-
-    switch (unit) {
-      case 'sec':
-        return time * 1e6
-      case 'ms':
-        return time * 1e3
-      case 'cycles':
-        return time * 1e-3
-      default:
-        return time
-    }
-  }
-
-  const maxValues = {
-    publicKeySize: 0,
-    secretKeySize: 0,
-    productSize: 0,
-    keyGenTime: 0,
-    signEncapTime: 0,
-    verifyDecapTime: 0
-  }
-
-  allRawData.forEach(versionData => {
-    const pkSize = parseSize(versionData.keypair.pk_size)
-    maxValues.publicKeySize = Math.max(maxValues.publicKeySize, pkSize)
-
-    const skSize = parseSize(versionData.keypair.sk_size)
-    maxValues.secretKeySize = Math.max(maxValues.secretKeySize, skSize)
-
-    const productSize = versionData.encapsulation?.enc_ct_size ?
-      parseSize(versionData.encapsulation.enc_ct_size) :
-      parseSize(versionData.keypair.sig_size || versionData.signature?.sig_size || 0)
-    maxValues.productSize = Math.max(maxValues.productSize, productSize)
-
-    let keyGenTime = 0
-    if (versionData.keypair.keypair_time_us !== undefined) {
-      keyGenTime = parseTime(versionData.keypair.keypair_time_us, 'us')
-    } else if (versionData.keypair.keygen_time_sec !== undefined) {
-      keyGenTime = parseTime(versionData.keypair.keygen_time_sec, 'sec')
-    } else if (versionData.keypair.keypair_cycles !== undefined) {
-      keyGenTime = parseTime(versionData.keypair.keypair_cycles, 'cycles')
-    }
-    maxValues.keyGenTime = Math.max(maxValues.keyGenTime, keyGenTime)
-
-    let signEncapTime = 0
-    if (versionData.encapsulation?.enc_time_us !== undefined) {
-      signEncapTime = parseTime(versionData.encapsulation.enc_time_us, 'us')
-    } else if (versionData.signature?.sig_time_us !== undefined) {
-      signEncapTime = parseTime(versionData.signature.sig_time_us, 'us')
-    } else if (versionData.signature?.sign_time_us !== undefined) {
-      signEncapTime = parseTime(versionData.signature.sign_time_us, 'us')
-    } else if (versionData.sign?.sign_time_us !== undefined) {
-      signEncapTime = parseTime(versionData.sign.sign_time_us, 'us')
-    } else if (versionData.sign?.sign_time_sec !== undefined) {
-      signEncapTime = parseTime(versionData.sign.sign_time_sec, 'sec')
-    } else if (versionData.sign?.sign_cycles !== undefined) {
-      signEncapTime = parseTime(versionData.sign.sign_cycles, 'cycles')
-    }
-    maxValues.signEncapTime = Math.max(maxValues.signEncapTime, signEncapTime)
-
-    let verifyDecapTime = 0
-    if (versionData.decapsulation?.dec_time_us !== undefined) {
-      verifyDecapTime = parseTime(versionData.decapsulation.dec_time_us, 'us')
-    } else if (versionData.signature?.verify_time_us !== undefined) {
-      verifyDecapTime = parseTime(versionData.signature.verify_time_us, 'us')
-    } else if (versionData.open?.open_time_us !== undefined) {
-      verifyDecapTime = parseTime(versionData.open.open_time_us, 'us')
-    } else if (versionData.open?.open_time_sec !== undefined) {
-      verifyDecapTime = parseTime(versionData.open.open_time_sec, 'sec')
-    } else if (versionData.open?.verify_cycles !== undefined) {
-      verifyDecapTime = parseTime(versionData.open.verify_cycles, 'cycles')
-    }
-    maxValues.verifyDecapTime = Math.max(maxValues.verifyDecapTime, verifyDecapTime)
-  })
-
-  for (let i = 0; i < loadedAlgos.length; i++) {
-    const algo = loadedAlgos[i]
-    if (!algo) continue
-
-    try {
-      const response = await fetch(`${import.meta.env.BASE_URL}data/ui_${algo.name}_output.json`)
-      const data = await response.json()
-
-      algo.versions = calculateStats(data, maxValues)
-    } catch (error) {
-      console.error(`Failed to recalculate stats for ${algo.name}:`, error)
-    }
-  }
-
-  algoStats.value = loadedAlgos
-  filteredAlgos.value = loadedAlgos
+  const url = `${import.meta.env.BASE_URL}data/ui_comparison_summary.json`
+  const summary = await fetchJsonCached<ComparisonSummary>(url)
+  algoStats.value = comparisonStats(summary)
+  updateFilteredAlgos()
 }
 
 const getSelectedVersion = (algoName: string): AlgoVersion | undefined => {
@@ -459,7 +209,12 @@ const initChart = async () => {
   if (!chartRef.value) return
 
   if (algoStats.value.length === 0) {
-    await loadRealData()
+    try {
+      await loadRealData()
+    } catch (error) {
+      console.error('Failed to load comparison data:', error)
+      return
+    }
   }
 
   if (chartInstance.value) {
@@ -467,6 +222,7 @@ const initChart = async () => {
   }
 
   const echarts = await import('echarts')
+  if (!chartRef.value) return
   chartInstance.value = echarts.init(chartRef.value)
 
   updateChart()

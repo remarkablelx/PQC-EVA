@@ -689,6 +689,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import HeaderBar from '../components/HeaderBar.vue';
+import { fetchJsonCached } from '../utils/algoDataLoader';
 import { useAlgoStore } from '../stores/algorithmStore';
 
 // 定义数据类型
@@ -882,95 +883,6 @@ const formatLongString = (str: string): string => {
   return `${str.substring(0, 8)} •••••••• ${str.substring(str.length - 8)}`;
 };
 
-// 分块格式化长字符串
-const chunkString = (str: string, chunkSize: number = 8): string => {
-  const chunks: string[] = [];
-  for (let i = 0; i < str.length; i += chunkSize) {
-    chunks.push(str.substring(i, i + chunkSize));
-  }
-  return chunks.join('  ');
-};
-
-// 计算数组的统计信息，用于微型统计图
-const getArrayStats = (array: number[]): {
-  min: number;
-  max: number;
-  avg: number;
-  median: number;
-  distribution: number[];
-} => {
-  const sorted = [...array].sort((a, b) => a - b);
-  const min = sorted[0] || 0;
-  const max = sorted[sorted.length - 1] || 0;
-  const avg = array.reduce((sum, val) => sum + val, 0) / array.length;
-  const median = sorted[Math.floor(sorted.length / 2)] || 0;
-
-  // 生成10个区间的分布数据
-  const distribution: number[] = new Array(10).fill(0);
-  const range = max - min;
-  if (range === 0) {
-    distribution[4] = array.length;
-  } else {
-    array.forEach(val => {
-      const index = Math.min(9, Math.floor((val - min) / range * 10));
-      // 使用类型断言确保TypeScript知道distribution[index]是数字
-      (distribution[index] as number)++;
-    });
-  }
-
-  return { min, max, avg, median, distribution };
-};
-
-// 单元格颜色映射函数，根据数值生成热力图背景色
-const getCellColorClass = (value: unknown, min?: number, max?: number): string => {
-  if (typeof value !== 'number') {
-    return 'bg-slate-700/50';
-  }
-
-  // 特判：如果是PQC常见的小整数（如-10到10之间）
-  if (min !== undefined && max !== undefined && min >= -10 && max <= 10) {
-    if (value === 0) {
-      return 'bg-slate-700';
-    } else if (value < 0) {
-      return 'bg-blue-900/80'; // 负数偏蓝
-    } else {
-      return 'bg-rose-900/80'; // 正数偏红
-    }
-  }
-
-  // 如果没有提供min和max，使用默认范围
-  const defaultMin = -3;
-  const defaultMax = 3;
-  const valMin = min !== undefined ? min : defaultMin;
-  const valMax = max !== undefined ? max : defaultMax;
-
-  // 计算数值在范围内的位置（0-1）
-  const range = valMax - valMin;
-  let normalized: number;
-
-  if (range === 0) {
-    normalized = 0.5; // 所有值都相同，居中显示
-  } else {
-    normalized = (value - valMin) / range;
-  }
-
-  // 确保normalized在0-1范围内
-  normalized = Math.max(0, Math.min(1, normalized));
-
-  // 根据normalized值返回不同深浅的颜色
-  if (normalized < 0.2) {
-    return 'bg-blue-900/80';
-  } else if (normalized < 0.4) {
-    return 'bg-blue-700/80';
-  } else if (normalized < 0.6) {
-    return 'bg-slate-600/80';
-  } else if (normalized < 0.8) {
-    return 'bg-red-700/80';
-  } else {
-    return 'bg-red-900/80';
-  }
-};
-
 // 切换卡片展开/折叠状态
 const toggleCard = (key: string) => {
   if (expandedKeys.value.has(key)) {
@@ -1017,68 +929,35 @@ const copyToClipboard = async (value: unknown) => {
   }
 };
 
+let loadId = 0;
 const loadData = async () => {
+  const id = ++loadId;
+  const base = `${import.meta.env.BASE_URL}data/`;
+  const file = `ui_${selectedAlgorithm.value}_output.json`;
+  loading.value = true;
+  error.value = null;
   try {
-    loading.value = true;
-    error.value = null;
-
-    // 1. Load key types data
-    try {
-      const keyTypesResponse = await fetch(`${import.meta.env.BASE_URL}data/key_types.json`);
-      console.log('Key types response status:', keyTypesResponse.status);
-      if (keyTypesResponse.ok) {
-        const keyTypesData = await keyTypesResponse.json();
-        console.log('Key types data:', keyTypesData);
-        keyTypes.value = keyTypesData.keyTypes || {};
-        if (keyTypesData.colorMap) {
-          colorMap.value = keyTypesData.colorMap;
-        }
-        console.log('Key types loaded successfully:', Object.keys(keyTypes.value));
-        console.log('Color map:', colorMap.value);
-      }
-    } catch (keyTypesError) {
-      console.warn('Failed to load key types:', keyTypesError);
+    const [metadata, rawData] = await Promise.all([
+      fetchJsonCached<{ keyTypes: typeof keyTypes.value; colorMap?: typeof colorMap.value }>(
+        `${base}key_types.json`,
+      ).catch((err) => {
+        console.warn('Failed to load key types:', err);
+        return null;
+      }),
+      fetchJsonCached<AlgorithmData | AlgorithmData[]>(base + file),
+    ]);
+    if (id !== loadId) return;
+    if (metadata) {
+      keyTypes.value = metadata.keyTypes || {};
+      if (metadata.colorMap) colorMap.value = metadata.colorMap;
     }
-
-    // 2. Load algorithm data
-    const algoName = selectedAlgorithm.value;
-    const fileName = `ui_${algoName}_output.json`;
-    console.log('Loading data for:', algoName);
-    console.log('Loading file:', fileName);
-
-    const response = await fetch(`${import.meta.env.BASE_URL}data/${fileName}`);
-    console.log('Response status:', response.status);
-    if (!response.ok) {
-      throw new Error(`Failed to load data: ${response.statusText}`);
-    }
-
-    const rawData = await response.json() as AlgorithmData | AlgorithmData[];
-    console.log('Raw data loaded:', rawData);
-
-    if (Array.isArray(rawData)) {
-      allVersions.value = rawData;
-
-      if (rawData.length > 0) {
-        // 添加类型断言确保rawData[0]不是undefined
-        const firstItem = rawData[0] as AlgorithmData;
-        selectedVersion.value = firstItem.version;
-        data.value = firstItem;
-      } else {
-        selectedVersion.value = null;
-        data.value = null;
-      }
-    } else {
-      allVersions.value = [rawData];
-      selectedVersion.value = rawData.version;
-      data.value = rawData;
-    }
-    console.log('Processed data:', data.value);
-    console.log('Available versions:', allVersions.value.map(v => v.version));
+    allVersions.value = Array.isArray(rawData) ? rawData : [rawData];
+    data.value = allVersions.value[0] ?? null;
+    selectedVersion.value = data.value?.version ?? null;
   } catch (err) {
-    error.value = `加载数据失败: ${err instanceof Error ? err.message : String(err)}`;
-    console.error('Error loading data:', err);
+    if (id === loadId) error.value = `加载数据失败: ${err instanceof Error ? err.message : String(err)}`;
   } finally {
-    loading.value = false;
+    if (id === loadId) loading.value = false;
   }
 };
 
